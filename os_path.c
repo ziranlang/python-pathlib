@@ -166,7 +166,7 @@ static zx_value op_normpath(zx_value ctx, zx_value args) {
 
 /* POSIX paths refer to the same image-local files as open() and pathlib. */
 static Value fs_query(const char *op, Value key) {
-  return zx_call(zx_import("../python/builtin_io.c", "_filesystem"), zxv_string(op),
+  return zx_call(zx_import("ziran/python/builtin_io.c", "_filesystem"), zxv_string(op),
                  key);
 }
 
@@ -216,7 +216,7 @@ static Value op_realpath(Value missing, Value args) {
   py_validate_keywords(kw, n, keys, 2);
   Value path = path_text(py_require_arg(args, n, 0, kw, "filename")),
         strict = py_arg(args, n, 1, kw, "strict", zx_bool(0));
-  return zx_call(zx_import("../python/builtin_io.c", "_filesystem"), "realpath", path,
+  return zx_call(zx_import("ziran/python/builtin_io.c", "_filesystem"), "realpath", path,
                  zx_equal(strict, missing) ? zx("ALLOW_MISSING")
                                            : zx_bool(zx_truth(strict)));
 }
@@ -384,7 +384,7 @@ static Value op_relpath(Value ctx, Value args) {
 /* Predicates suppress filesystem lookup failures. Metadata accessors propagate them. */
 static Value predicate_stat(Value request, Value args) {
   (void)args;
-  return zxv_call(zx_import("../python/builtin_io.c", "_filesystem"), request);
+  return zxv_call(zx_import("ziran/python/builtin_io.c", "_filesystem"), request);
 }
 
 static Value op_predicate(Value op, Value args) {
