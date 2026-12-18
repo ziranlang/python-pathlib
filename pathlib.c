@@ -303,7 +303,7 @@ static zx_value path_is_absolute(zx_value self, zx_value args) {
   return zxv_get(self, zxv_string("_abs"));
 }
 
-#define FS zxv_import("../python/builtin_io.c", "_filesystem")
+#define FS zxv_import("ziran/python/builtin_io.c", "_filesystem")
 #define POSIX(name) zxv_import("./os_path.c", #name)
 
 static Value path_from(Value text, int kind) {
@@ -335,7 +335,7 @@ static Value transfer(Value request, Value args) {
 }
 
 static Value path_io(Value raw, Value op, Value args) {
-  Value open = zxv_import("../python/builtin_io.c", "open"), kw;
+  Value open = zxv_import("ziran/python/builtin_io.c", "open"), kw;
   if (zx_equal(op, "open")) {
     return zxv_call(open, zx_method(zx_list(raw), "concat", args));
   }
@@ -669,14 +669,14 @@ static Value path_uri(Value self, Value args) {
     Value drive = zx_get(self, "drive");
     if (zx_length(drive) == 2) {
       return zx_join("file:///", drive,
-                     zx_call(zxv_import("../python-urllib/urllib_parse.c", "quote"),
+                     zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"),
                              zx_method(raw, "slice", 2)));
     }
     return zx_join(
-        "file:", zx_call(zxv_import("../python-urllib/urllib_parse.c", "quote"), raw));
+        "file:", zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
   }
   return zx_join("file://",
-                 zx_call(zxv_import("../python-urllib/urllib_parse.c", "quote"), raw));
+                 zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
 }
 
 static Value path_from_uri(Value ctx, Value args) {
@@ -691,7 +691,7 @@ static Value path_from_uri(Value ctx, Value args) {
   } else if (zx_truth(zx_method(raw, "startsWith", "//localhost/"))) {
     raw = zx_method(raw, "slice", 11);
   }
-  raw = zx_call(zxv_import("../python-urllib/urllib_parse.c", "unquote"), raw);
+  raw = zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "unquote"), raw);
   if (zx_char_code(raw, 0) != '/') {
     py_throw("ValueError", "URI is not absolute");
   }
@@ -1020,7 +1020,7 @@ static void zx_module_init(void) {
   zx_set(error, "kind", "UnsupportedOperation");
   zx_set(error, "__name__", "UnsupportedOperation");
   zx_set(error, "__base__",
-         zx_get(zxv_import("../python/exceptions.c", "types"), "NotImplementedError"));
+         zx_get(zxv_import("ziran/python/exceptions.c", "types"), "NotImplementedError"));
   zxv_export("UnsupportedOperation", error, "(message?: string) => any");
   zxv_export("Path", ctor,
              "{ (...segments: (string | { __fspath__(): string })[]): any; cwd(): any; "
