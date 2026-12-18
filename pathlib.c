@@ -1021,19 +1021,11 @@ static void zx_module_init(void) {
   zx_set(error, "__name__", "UnsupportedOperation");
   zx_set(error, "__base__",
          zx_get(zxv_import("ziran/python/exceptions.c", "types"), "NotImplementedError"));
-  zxv_export("UnsupportedOperation", error, "(message?: string) => any");
-  zxv_export("Path", ctor,
-             "{ (...segments: (string | { __fspath__(): string })[]): any; cwd(): any; "
-             "home(): any; from_uri(uri: string): any }");
-  zxv_export("PosixPath", ctor,
-             "{ (...segments: (string | { __fspath__(): string })[]): any; cwd(): any; "
-             "home(): any; from_uri(uri: string): any }");
-  zxv_export("PurePath", pure,
-             "(...segments: (string | { __fspath__(): string })[]) => any");
-  zxv_export("PurePosixPath", pure,
-             "(...segments: (string | { __fspath__(): string })[]) => any");
-  zxv_export("PureWindowsPath", zxv_bind(windows_ctor, zx_null()),
-             "(...segments: (string | { __fspath__(): string })[]) => any");
-  zxv_export("WindowsPath", zxv_bind(windows_concrete, error),
-             "(...segments: (string | { __fspath__(): string })[]) => never");
+  zxv_export("UnsupportedOperation", error);
+  zxv_export("Path", ctor);
+  zxv_export("PosixPath", ctor);
+  zxv_export("PurePath", pure);
+  zxv_export("PurePosixPath", pure);
+  zxv_export("PureWindowsPath", zxv_bind(windows_ctor, zx_null()));
+  zxv_export("WindowsPath", zxv_bind(windows_concrete, error));
 }

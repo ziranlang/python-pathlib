@@ -220,11 +220,8 @@ static Value translate(Value context, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("fnmatch", zxv_bind(match, zx_bool(1)),
-             "(name: any, pat: any) => boolean");
-  zxv_export("fnmatchcase", zxv_bind(match, zx_bool(0)),
-             "(name: any, pat: any) => boolean");
-  zxv_export("filter", zxv_bind(filter_names, zx_null()),
-             "(names: any, pat: any) => any[]");
-  zxv_export("translate", zxv_bind(translate, zx_null()), "(pat: string) => string");
+  zxv_export("fnmatch", zxv_bind(match, zx_bool(1)));
+  zxv_export("fnmatchcase", zxv_bind(match, zx_bool(0)));
+  zxv_export("filter", zxv_bind(filter_names, zx_null()));
+  zxv_export("translate", zxv_bind(translate, zx_null()));
 }

@@ -32,6 +32,5 @@ static Value commonprefix(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("commonprefix", zxv_bind(commonprefix, zx_null()),
-             "(paths: string[]) => string");
+  zxv_export("commonprefix", zxv_bind(commonprefix, zx_null()));
 }

@@ -485,74 +485,46 @@ static Value op_same(Value op, Value args) {
 
 static void zx_module_init(void) {
   Value missing = zx_object();
-  zxv_export("sep", zxv_string("/"), "string");
-  zxv_export("altsep", zxv_null(), "any");
-  zxv_export("extsep", zxv_string("."), "string");
-  zxv_export("pathsep", zxv_string(":"), "string");
-  zxv_export("curdir", zxv_string("."), "string");
-  zxv_export("pardir", zxv_string(".."), "string");
-  zxv_export("join", zxv_bind(op_join, zxv_undefined()),
-             "(...paths: string[]) => string");
-  zxv_export("split", zxv_bind(op_split, zxv_undefined()),
-             "(path: string) => string[]");
-  zxv_export("basename", zxv_bind(op_basename, zxv_undefined()),
-             "(path: string) => string");
-  zxv_export("dirname", zxv_bind(op_dirname, zxv_undefined()),
-             "(path: string) => string");
-  zxv_export("splitext", zxv_bind(op_splitext, zxv_undefined()),
-             "(path: string) => string[]");
-  zxv_export("isabs", zxv_bind(op_isabs, zxv_undefined()), "(path: string) => boolean");
-  zxv_export("normpath", zxv_bind(op_normpath, zxv_undefined()),
-             "(path: string) => string");
-  zxv_export("defpath", zx("/bin:/usr/bin"), "string");
-  zxv_export("devnull", zx("/dev/null"), "string");
-  zxv_export("supports_unicode_filenames", zx_bool(0), "boolean");
-  zxv_export("ALLOW_MISSING", missing, "object");
-  zxv_export("abspath", zxv_bind(op_abspath, zx_null()), "(path: string) => string");
-  zxv_export("normcase", zxv_bind(op_identity, zx_null()), "(path: string) => string");
-  zxv_export("splitdrive", zxv_bind(op_splitdrive, zx_null()),
-             "(path: string) => string[]");
-  zxv_export("splitroot", zxv_bind(op_splitroot, zx_null()),
-             "(path: string) => string[]");
-  zxv_export("expandvars", zxv_bind(op_expandvars, zx_null()),
-             "(path: string) => string");
-  zxv_export("expanduser", zxv_bind(op_expanduser, zx_null()),
-             "(path: string) => string");
-  zxv_export("realpath", zxv_bind(op_realpath, missing),
-             "(path: string, strict?: boolean | object) => string");
-  zxv_export("relpath", zxv_bind(op_relpath, zx_null()),
-             "(path: string, start?: string) => string");
-  zxv_export("commonprefix", zxv_bind(op_common, zx_bool(1)),
-             "(paths: string[]) => string");
-  zxv_export("commonpath", zxv_bind(op_common, zx_bool(0)),
-             "(paths: string[]) => string");
-  zxv_export("exists", zxv_bind(op_predicate, zx("exists")),
-             "(path: string) => boolean");
-  zxv_export("lexists", zxv_bind(op_predicate, zx("lexists")),
-             "(path: string) => boolean");
-  zxv_export("isdevdrive", zxv_bind(op_predicate, zx("isdevdrive")),
-             "(path: string) => boolean");
-  zxv_export("isjunction", zxv_bind(op_predicate, zx("isjunction")),
-             "(path: string) => boolean");
-  zxv_export("isdir", zxv_bind(op_predicate, zx("isdir")), "(path: string) => boolean");
-  zxv_export("isfile", zxv_bind(op_predicate, zx("isfile")),
-             "(path: string) => boolean");
-  zxv_export("islink", zxv_bind(op_predicate, zx("islink")),
-             "(path: string) => boolean");
-  zxv_export("ismount", zxv_bind(op_predicate, zx("ismount")),
-             "(path: string) => boolean");
-  zxv_export("getsize", zxv_bind(op_stat_field, zx("st_size")),
-             "(path: string) => number");
-  zxv_export("getmtime", zxv_bind(op_stat_field, zx("st_mtime")),
-             "(path: string) => number");
-  zxv_export("getatime", zxv_bind(op_stat_field, zx("st_atime")),
-             "(path: string) => number");
-  zxv_export("getctime", zxv_bind(op_stat_field, zx("st_ctime")),
-             "(path: string) => number");
-  zxv_export("samefile", zxv_bind(op_same, zx("samefile")),
-             "(left: string, right: string) => boolean");
-  zxv_export("sameopenfile", zxv_bind(op_same, zx("sameopenfile")),
-             "(left: number, right: number) => boolean");
-  zxv_export("samestat", zxv_bind(op_same, zx("samestat")),
-             "(left: any, right: any) => boolean");
+  zxv_export("sep", zxv_string("/"));
+  zxv_export("altsep", zxv_null());
+  zxv_export("extsep", zxv_string("."));
+  zxv_export("pathsep", zxv_string(":"));
+  zxv_export("curdir", zxv_string("."));
+  zxv_export("pardir", zxv_string(".."));
+  zxv_export("join", zxv_bind(op_join, zxv_undefined()));
+  zxv_export("split", zxv_bind(op_split, zxv_undefined()));
+  zxv_export("basename", zxv_bind(op_basename, zxv_undefined()));
+  zxv_export("dirname", zxv_bind(op_dirname, zxv_undefined()));
+  zxv_export("splitext", zxv_bind(op_splitext, zxv_undefined()));
+  zxv_export("isabs", zxv_bind(op_isabs, zxv_undefined()));
+  zxv_export("normpath", zxv_bind(op_normpath, zxv_undefined()));
+  zxv_export("defpath", zx("/bin:/usr/bin"));
+  zxv_export("devnull", zx("/dev/null"));
+  zxv_export("supports_unicode_filenames", zx_bool(0));
+  zxv_export("ALLOW_MISSING", missing);
+  zxv_export("abspath", zxv_bind(op_abspath, zx_null()));
+  zxv_export("normcase", zxv_bind(op_identity, zx_null()));
+  zxv_export("splitdrive", zxv_bind(op_splitdrive, zx_null()));
+  zxv_export("splitroot", zxv_bind(op_splitroot, zx_null()));
+  zxv_export("expandvars", zxv_bind(op_expandvars, zx_null()));
+  zxv_export("expanduser", zxv_bind(op_expanduser, zx_null()));
+  zxv_export("realpath", zxv_bind(op_realpath, missing));
+  zxv_export("relpath", zxv_bind(op_relpath, zx_null()));
+  zxv_export("commonprefix", zxv_bind(op_common, zx_bool(1)));
+  zxv_export("commonpath", zxv_bind(op_common, zx_bool(0)));
+  zxv_export("exists", zxv_bind(op_predicate, zx("exists")));
+  zxv_export("lexists", zxv_bind(op_predicate, zx("lexists")));
+  zxv_export("isdevdrive", zxv_bind(op_predicate, zx("isdevdrive")));
+  zxv_export("isjunction", zxv_bind(op_predicate, zx("isjunction")));
+  zxv_export("isdir", zxv_bind(op_predicate, zx("isdir")));
+  zxv_export("isfile", zxv_bind(op_predicate, zx("isfile")));
+  zxv_export("islink", zxv_bind(op_predicate, zx("islink")));
+  zxv_export("ismount", zxv_bind(op_predicate, zx("ismount")));
+  zxv_export("getsize", zxv_bind(op_stat_field, zx("st_size")));
+  zxv_export("getmtime", zxv_bind(op_stat_field, zx("st_mtime")));
+  zxv_export("getatime", zxv_bind(op_stat_field, zx("st_atime")));
+  zxv_export("getctime", zxv_bind(op_stat_field, zx("st_ctime")));
+  zxv_export("samefile", zxv_bind(op_same, zx("samefile")));
+  zxv_export("sameopenfile", zxv_bind(op_same, zx("sameopenfile")));
+  zxv_export("samestat", zxv_bind(op_same, zx("samestat")));
 }
