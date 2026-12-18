@@ -5,7 +5,7 @@
   "description": "Python interfaces for pathlib, os_path, stat, genericpath, fnmatch.",
   "dependencies": {
     "ziran/python": "350435a7f7f9b61b40a814468f15824c1016dc76",
-    "ziran/python-urllib": "61f8b1f8d8b52b830ada1957451dc66409c80098"
+    "ziran/python-urllib": "f1a08a57cfee52e50ce2537fda77ab25df6a2434"
   },
   "entries": {
     "pathlib": {
