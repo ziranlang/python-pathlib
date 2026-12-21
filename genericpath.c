@@ -1,4 +1,5 @@
 #include "../python/py_common.h"
+#include "../python/py_text.h"
 #include <zx.h>
 
 static Value commonprefix(Value unused, Value args) {
@@ -28,7 +29,7 @@ static Value commonprefix(Value unused, Value args) {
       }
     }
   }
-  return zxv_method2(first, "slice", zx(0), zx(n));
+  return py_head(first, n);
 }
 
 static void zx_module_init(void) {

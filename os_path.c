@@ -19,11 +19,10 @@ static zx_value op_join(zx_value ctx, zx_value args) {
   Value result = path_text(py_require_arg(args, n, 0, kw, key));
   for (size_t i = 1; i < n; i++) {
     Value part = path_text(zx_get(args, i));
-    if (!zx_length(result) || zx_truth(zx_method(part, "startsWith", "/"))) {
+    if (!zx_length(result) || zxv_starts_with(part, zx("/"))) {
       result = part;
     } else {
-      result = zx_join(result, zx_truth(zx_method(result, "endsWith", "/")) ? "" : "/",
-                       part);
+      result = zx_join(result, zxv_ends_with(result, zx("/")) ? "" : "/", part);
     }
   }
   return result;
@@ -91,7 +90,7 @@ static zx_value op_splitext(zx_value ctx, zx_value args) {
 
 static zx_value op_isabs(zx_value ctx, zx_value args) {
   (void)ctx;
-  return zx_method(path_text(single_arg(args, "s")), "startsWith", "/");
+  return zx_bool(zxv_starts_with(path_text(single_arg(args, "s")), zx("/")));
 }
 
 static zx_value op_normpath(zx_value ctx, zx_value args) {
@@ -184,18 +183,15 @@ static Value op_splitroot(Value ctx, Value args) {
   (void)ctx;
   Value path = path_text(single_arg(args, "p"));
   int root = 0;
-  if (zx_truth(zx_method(path, "startsWith", "/"))) {
-    root = zx_truth(zx_method(path, "startsWith", "//")) &&
-                   !zx_truth(zx_method(path, "startsWith", "///"))
-               ? 2
-               : 1;
+  if (zxv_starts_with(path, zx("/"))) {
+    root = zxv_starts_with(path, zx("//")) && !zxv_starts_with(path, zx("///")) ? 2 : 1;
   }
   return py_tuple_from_array(
-      zx_list("", zx_method(path, "slice", 0, root), zx_method(path, "slice", root)));
+      zx_list("", zxv_units(path, 0, root), zxv_units_after(path, root)));
 }
 
 static Value absolute(Value path) {
-  if (!zx_truth(zx_method(path, "startsWith", "/"))) {
+  if (!zxv_starts_with(path, zx("/"))) {
     path = op_join(zx_null(), zx_list(fs_query("cwd", zx_null()), path));
   }
   return op_normpath(zx_null(), zx_list(path));
@@ -216,22 +212,22 @@ static Value op_realpath(Value missing, Value args) {
   py_validate_keywords(kw, n, keys, 2);
   Value path = path_text(py_require_arg(args, n, 0, kw, "filename")),
         strict = py_arg(args, n, 1, kw, "strict", zx_bool(0));
-  return zx_call(zx_import("ziran/python/builtin_io.c", "_filesystem"), "realpath", path,
-                 zx_equal(strict, missing) ? zx("ALLOW_MISSING")
-                                           : zx_bool(zx_truth(strict)));
+  return zx_call(
+      zx_import("ziran/python/builtin_io.c", "_filesystem"), "realpath", path,
+      zx_equal(strict, missing) ? zx("ALLOW_MISSING") : zx_bool(zx_truth(strict)));
 }
 
 static Value op_expanduser(Value ctx, Value args) {
   (void)ctx;
   Value path = path_text(single_arg(args, "path"));
-  if (!zx_truth(zx_method(path, "startsWith", "~"))) {
+  if (!zxv_starts_with(path, zx("~"))) {
     return path;
   }
   int i = 1;
   while (i < zx_length(path) && zx_char_code(path, i) != '/') {
     i++;
   }
-  if (i > 1 && !zx_equal(zx_method(path, "slice", 1, i), fs_query("env", zx("USER")))) {
+  if (i > 1 && !zx_equal(zxv_units(path, 1, i - 1), fs_query("env", zx("USER")))) {
     return path;
   }
   Value home = fs_query("home", zx_null());
@@ -242,8 +238,7 @@ static Value op_expanduser(Value ctx, Value args) {
   while (end > 0 && zx_char_code(home, end - 1) == '/') {
     end--;
   }
-  Value expanded =
-      zx_join(zx_method(home, "slice", 0, end), zx_method(path, "slice", i));
+  Value expanded = zx_join(zxv_units(home, 0, end), zxv_units_after(path, i));
   return zx_truth(expanded) ? expanded : zx("/");
 }
 
@@ -279,27 +274,27 @@ static Value op_expandvars(Value ctx, Value args) {
         continue;
       }
     }
-    Value name = zx_method(path, "slice", begin, i);
+    Value name = zxv_units(path, begin, i - begin);
     if (braces) {
       i++;
     }
     Value val = fs_query("env", name);
     if (!py_absent(val)) {
-      zx_method(out, "push", zx_method(path, "slice", last, dollar));
-      zx_method(out, "push", val);
+      zxv_append(out, zxv_units(path, last, dollar - last));
+      zxv_append(out, val);
       last = i;
     }
   }
-  zx_method(out, "push", zx_method(path, "slice", last));
-  return zx_method(out, "join", "");
+  zxv_append(out, zxv_units_after(path, last));
+  return py_join(zx(""), out);
 }
 
 static Value components(Value path) {
-  Value parts = zx_method(path, "split", "/"), result = zx_array();
+  Value parts = py_split(path, zx("/")), result = zx_array();
   for (int i = 0; i < zx_length(parts); i++) {
     Value item = zx_get(parts, i);
     if (zx_truth(item) && !zx_equal(item, ".")) {
-      zx_method(result, "push", item);
+      zxv_append(result, item);
     }
   }
   return result;
@@ -327,7 +322,7 @@ static Value op_common(Value lexical, Value args) {
   if (!sequence) {
     first = path_text(first);
   }
-  int absolute_path = !prefix && zx_truth(zx_method(first, "startsWith", "/"));
+  int absolute_path = !prefix && zxv_starts_with(first, zx("/"));
   Value ref = prefix ? first : components(first);
   int len = (int)zx_length(ref);
   for (int i = 1; i < zx_length(paths); i++) {
@@ -336,7 +331,7 @@ static Value op_common(Value lexical, Value args) {
       part = path_text(part);
     }
     if (!prefix) {
-      if (absolute_path != zx_truth(zx_method(part, "startsWith", "/"))) {
+      if (absolute_path != zxv_starts_with(part, zx("/"))) {
         py_throw("ValueError", "Can't mix absolute and relative paths");
       }
       part = components(part);
@@ -347,11 +342,11 @@ static Value op_common(Value lexical, Value args) {
       zx_char_code(ref, len - 1) >= 0xd800 && zx_char_code(ref, len - 1) < 0xdc00) {
     len--;
   }
-  Value shared = zx_method(ref, "slice", 0, len);
+  Value shared = py_head(ref, len);
   if (prefix) {
     return shared;
   }
-  return zx_join(absolute_path ? "/" : "", zx_method(shared, "join", "/"));
+  return zx_join(absolute_path ? "/" : "", py_join(zx("/"), shared));
 }
 
 static Value op_relpath(Value ctx, Value args) {
@@ -373,12 +368,12 @@ static Value op_relpath(Value ctx, Value args) {
   int shared = prefix_length(from, to, (int)zx_length(from));
   Value parts = zx_array();
   for (int i = shared; i < zx_length(from); i++) {
-    zx_method(parts, "push", "..");
+    zxv_append(parts, zx(".."));
   }
   for (int i = shared; i < zx_length(to); i++) {
-    zx_method(parts, "push", zx_get(to, i));
+    zxv_append(parts, zx_get(to, i));
   }
-  return zx_length(parts) ? zx_method(parts, "join", "/") : zx(".");
+  return zx_length(parts) ? py_join(zx("/"), parts) : zx(".");
 }
 
 /* Predicates suppress filesystem lookup failures. Metadata accessors propagate them. */

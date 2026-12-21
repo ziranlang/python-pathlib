@@ -2,6 +2,8 @@
 #define ZIRAN_PY_PATH_PROTOCOL_H
 
 #include "../python/py_common.h"
+#include "../python/py_case.h"
+#include "../python/py_text.h"
 #include <zx.h>
 
 static Value path_text(Value path) {

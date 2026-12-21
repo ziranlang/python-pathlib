@@ -216,7 +216,7 @@ static zx_value path_with_suffix(zx_value self, zx_value args) {
 }
 
 static Value path_case(Value text, int sensitive) {
-  return sensitive ? text : zx_method(text, "toLowerCase");
+  return sensitive ? text : py_lower(text);
 }
 
 static Value relative_path(Value self, Value args, int test) {
@@ -255,10 +255,10 @@ static Value relative_path(Value self, Value args, int test) {
     if (zx_equal(zx_get(base, i), "..")) {
       py_throw("ValueError", "cannot walk a '..' segment");
     }
-    zx_method(pieces, "push", "..");
+    zxv_append(pieces, zx(".."));
   }
-  return with_segments(self,
-                       zx_method(pieces, "concat", zx_method(src, "slice", common)));
+  return with_segments(
+      self, py_list_concat(pieces, zxv_range(src, common, zx_length(src) - common)));
 }
 
 static Value path_relative_to(Value self, Value args) {
@@ -337,10 +337,9 @@ static Value transfer(Value request, Value args) {
 static Value path_io(Value raw, Value op, Value args) {
   Value open = zxv_import("ziran/python/builtin_io.c", "open"), kw;
   if (zx_equal(op, "open")) {
-    return zxv_call(open, zx_method(zx_list(raw), "concat", args));
+    return zxv_call(open, py_list_concat(zx_list(raw), args));
   }
-  int write = zx_truth(zx_method(op, "startsWith", "write")),
-      binary = zx_truth(zx_method(op, "endsWith", "bytes"));
+  int write = zxv_starts_with(op, zx("write")), binary = zxv_ends_with(op, zx("bytes"));
   size_t n = py_split_args(args, &kw);
   Value data = write ? py_require_arg(args, n, 0, kw, "data") : zx_null();
   if (write &&
@@ -412,7 +411,7 @@ static Value path_filesystem(Value context, Value args) {
   if (zx_equal(op, "samefile")) {
     return zx_call(POSIX(samefile), raw, path_text(zx_get(args, 0)));
   }
-  if (zx_equal(op, "exists") || zx_truth(zx_method(op, "startsWith", "is_"))) {
+  if (zx_equal(op, "exists") || zxv_starts_with(op, zx("is_"))) {
     int kind = path_kind(raw, !zx_equal(op, "is_symlink") && zx_truth(follow));
     if (zx_equal(op, "exists")) {
       return zx_bool(kind != 0);
@@ -584,32 +583,32 @@ static void visit_dir(PathVisit *visit, Value prefix) {
   for (int i = 0; i < zx_length(names); i++) {
     Value name = zx_get(names, i), child = zx_call(POSIX(join), raw, name);
     if (visit->list) {
-      zx_method(visit->out, "push", path_from(child, 0));
+      zxv_append(visit->out, path_from(child, 0));
       continue;
     }
     int dir = path_kind(child, visit->follow) == 0040000;
     if (!visit->walk && (!visit->directories || dir)) {
-      Value parts = zx_method(prefix, "concat", zx_list(name));
+      Value parts = py_list_concat(prefix, zx_list(name));
       if (full_glob(parts, visit->pattern, visit->sensitive)) {
-        zx_method(visit->out, "push", path_from(child, 0));
+        zxv_append(visit->out, path_from(child, 0));
       }
     }
-    zx_method(dir ? dirs : files, "push", name);
+    zxv_append(dir ? dirs : files, name);
   }
   if (visit->list) {
     return;
   }
   if (visit->walk && visit->top) {
-    zx_method(visit->out, "push", py_tuple_from_array(zx_list(current, dirs, files)));
+    zxv_append(visit->out, py_tuple_from_array(zx_list(current, dirs, files)));
   }
   if (visit->walk || visit->recursive ||
       zx_length(prefix) + 1 < zx_length(visit->pattern)) {
     for (int i = 0; i < zx_length(dirs); i++) {
-      visit_dir(visit, zx_method(prefix, "concat", zx_list(zx_get(dirs, i))));
+      visit_dir(visit, py_list_concat(prefix, zx_list(zx_get(dirs, i))));
     }
   }
   if (visit->walk && !visit->top) {
-    zx_method(visit->out, "push", py_tuple_from_array(zx_list(current, dirs, files)));
+    zxv_append(visit->out, py_tuple_from_array(zx_list(current, dirs, files)));
   }
 }
 
@@ -632,20 +631,20 @@ static Value path_listing(Value self, Value op, Value args) {
     }
     Value flag = py_arg(args, n, 1, kw, "case_sensitive", zx_null());
     visit.sensitive = py_absent(flag) || zx_truth(flag);
-    visit.directories = zx_truth(zx_method(spec, "endsWith", "/"));
+    visit.directories = zxv_ends_with(spec, zx("/"));
     visit.pattern = zx_get(path_from(spec, 1), "parts");
     if (zx_equal(op, "rglob")) {
-      zx_method(visit.pattern, "unshift", "**");
+      zxv_splice(visit.pattern, 0, 0, zx_list("**"));
     }
     if (!zx_length(visit.pattern)) {
       py_throw("ValueError", "empty pattern");
     }
-    visit.recursive = zx_number(zx_method(visit.pattern, "indexOf", "**")) >= 0;
+    visit.recursive = zxv_index(visit.pattern, zx("**"), 0) >= 0;
     visit.follow = !visit.recursive ||
                    zx_truth(py_arg(args, n, 2, kw, "recurse_symlinks", zx_bool(0)));
     if (full_glob(zx_array(), visit.pattern, visit.sensitive) &&
         path_kind(zx_get(self, "_raw"), 1) == 0040000) {
-      zx_method(visit.out, "push", self);
+      zxv_append(visit.out, self);
     }
   }
   visit_dir(&visit, zx_array());
@@ -670,26 +669,28 @@ static Value path_uri(Value self, Value args) {
     if (zx_length(drive) == 2) {
       return zx_join("file:///", drive,
                      zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"),
-                             zx_method(raw, "slice", 2)));
+                             zxv_units_after(raw, 2)));
     }
     return zx_join(
-        "file:", zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
+        "file:",
+        zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
   }
-  return zx_join("file://",
-                 zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
+  return zx_join(
+      "file://",
+      zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "quote"), raw));
 }
 
 static Value path_from_uri(Value ctx, Value args) {
   (void)ctx;
   Value text = zx_get(args, 0);
-  if (!zx_truth(zx_method(text, "startsWith", "file:"))) {
+  if (!zxv_starts_with(text, zx("file:"))) {
     py_throw("ValueError", "URI does not start with file:");
   }
-  Value raw = zx_method(text, "slice", 5);
-  if (zx_truth(zx_method(raw, "startsWith", "///"))) {
-    raw = zx_method(raw, "slice", 2);
-  } else if (zx_truth(zx_method(raw, "startsWith", "//localhost/"))) {
-    raw = zx_method(raw, "slice", 11);
+  Value raw = zxv_units_after(text, 5);
+  if (zxv_starts_with(raw, zx("///"))) {
+    raw = zxv_units_after(raw, 2);
+  } else if (zxv_starts_with(raw, zx("//localhost/"))) {
+    raw = zxv_units_after(raw, 11);
   }
   raw = zx_call(zxv_import("ziran/python-urllib/urllib_parse.c", "unquote"), raw);
   if (zx_char_code(raw, 0) != '/') {
@@ -714,8 +715,7 @@ static Value path_reserved(Value self, Value args) {
   if (!zx_length(name) || zx_equal(name, "..")) {
     return zx_bool(0);
   }
-  if (zx_truth(zx_method(name, "endsWith", ".")) ||
-      zx_truth(zx_method(name, "endsWith", " "))) {
+  if (zxv_ends_with(name, zx(".")) || zxv_ends_with(name, zx(" "))) {
     return zx_bool(1);
   }
   for (int i = 0; i < zx_length(name); i++) {
@@ -724,13 +724,17 @@ static Value path_reserved(Value self, Value args) {
       return zx_bool(1);
     }
   }
-  Value stem = zx_method(zx_method(zx_get(zx_method(name, "split", "."), 0), "trimEnd"),
-                         "toUpperCase");
+  Value base = zx_get(py_split(name, zx(".")), 0);
+  double kept = zx_length(base);
+  while (kept > 0 && zx_char_code(base, kept - 1) == ' ') {
+    kept--;
+  }
+  Value stem = py_upper(zxv_units(base, 0, kept));
   if (zx_equal(stem, "CON") || zx_equal(stem, "PRN") || zx_equal(stem, "AUX") ||
       zx_equal(stem, "NUL") || zx_equal(stem, "CONIN$") || zx_equal(stem, "CONOUT$")) {
     return zx_bool(1);
   }
-  Value head = zx_method(stem, "slice", 0, 3);
+  Value head = zxv_units(stem, 0, 3);
   int last = (int)zx_char_code(stem, 3);
   return zx_bool(
       zx_length(stem) == 4 && (zx_equal(head, "COM") || zx_equal(head, "LPT")) &&
@@ -753,7 +757,7 @@ static void set_parents(Value obj, Value parents) {
     zx_set(ancestor, "parent",
            k + 1 < (int)parent_count ? zx_get(parents, k + 1) : ancestor);
     zx_set(ancestor, "parents",
-           py_tuple_from_array(zx_method(parents, "slice", k + 1)));
+           py_tuple_from_array(zxv_range(parents, k + 1, parent_count - k - 1)));
   }
   zx_value parent = parent_count > 0 ? zxv_get(parents, zxv_number(0)) : obj;
   zxv_set(obj, zxv_string("parent"), parent);
@@ -901,25 +905,24 @@ static Value path_ctor(Value ctx, Value args) {
 }
 
 static Value windows_join(Value self, Value args) {
-  return windows_ctor(zx_null(),
-                      zx_method(zx_list(zx_get(self, "_raw")), "concat", args));
+  return windows_ctor(zx_null(), py_list_concat(zx_list(zx_get(self, "_raw")), args));
 }
 
 static Value windows_str(Value self, Value args) {
   (void)args;
-  return zx_method(zx_method(zx_get(self, "_raw"), "split", "/"), "join", "\\");
+  return py_join(zx("\\"), py_split(zx_get(self, "_raw"), zx("/")));
 }
 
 static Value windows_equal(Value self, Value args) {
   Value other = zx_get(args, 0);
-  return zx_bool(zx_truth(zx_get(other, "_windows")) &&
-                 zx_equal(zx_method(zx_get(self, "_raw"), "toLowerCase"),
-                          zx_method(zx_get(other, "_raw"), "toLowerCase")));
+  return zx_bool(
+      zx_truth(zx_get(other, "_windows")) &&
+      zx_equal(py_lower(zx_get(self, "_raw")), py_lower(zx_get(other, "_raw"))));
 }
 
 static Value windows_path(Value drive, int rooted, Value parts, int parents) {
-  Value tail = zx_method(parts, "join", "/"), root = zx(rooted ? "\\" : "");
-  Value slash_drive = zx_method(zx_method(drive, "split", "\\"), "join", "/");
+  Value tail = py_join(zx("/"), parts), root = zx(rooted ? "\\" : "");
+  Value slash_drive = py_join(zx("/"), py_split(drive, zx("\\")));
   Value raw = zx_join(slash_drive, rooted ? "/" : "", tail);
   if (!zx_length(raw)) {
     raw = zx(".");
@@ -929,8 +932,8 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
   Value obj = make_path_depth(text, len, 0, 1);
   free(text);
   Value anchor = zx_join(drive, root);
-  Value sequence = zx_length(anchor) ? zx_method(zx_list(anchor), "concat", parts)
-                                     : zx_method(parts, "slice", 0);
+  Value sequence =
+      zx_length(anchor) ? py_list_concat(zx_list(anchor), parts) : py_list_copy(parts);
   zx_set(obj, "_windows", zx_bool(1));
   zx_set(obj, "_abs", zx_bool(rooted && zx_length(drive)));
   zx_set(obj, "drive", drive);
@@ -946,8 +949,7 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
   if (parents) {
     Value ancestry = zx_array();
     for (int i = (int)zx_length(parts) - 1; i >= 0; i--) {
-      zx_method(ancestry, "push",
-                windows_path(drive, rooted, zx_method(parts, "slice", 0, i), 0));
+      zxv_append(ancestry, windows_path(drive, rooted, zxv_range(parts, 0, i), 0));
     }
     set_parents(obj, ancestry);
   }
@@ -959,25 +961,23 @@ static Value windows_ctor(Value ctx, Value args) {
   Value parts = zx_array(), drive = zx("");
   int rooted = 0;
   for (int i = 0; i < zx_length(args); i++) {
-    Value raw =
-        zx_method(zx_method(path_text(zx_get(args, i)), "split", "\\"), "join", "/");
+    Value raw = py_join(zx("/"), py_split(path_text(zx_get(args, i)), zx("\\")));
     Value subdrive = zx("");
     int c = (int)zx_char_code(raw, 0);
     if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) &&
         zx_char_code(raw, 1) == ':') {
-      subdrive = zx_method(raw, "slice", 0, 2);
-      raw = zx_method(raw, "slice", 2);
-    } else if (zx_truth(zx_method(raw, "startsWith", "//"))) {
-      Value unc = zx_method(raw, "split", "/");
+      subdrive = zxv_units(raw, 0, 2);
+      raw = zxv_units_after(raw, 2);
+    } else if (zxv_starts_with(raw, zx("//"))) {
+      Value unc = py_split(raw, zx("/"));
       if (zx_length(unc) >= 4 && zx_length(zx_get(unc, 2)) &&
           zx_length(zx_get(unc, 3))) {
         subdrive = zx_join("\\\\", zx_get(unc, 2), "\\", zx_get(unc, 3));
-        raw = zx_join("/", zx_method(zx_method(unc, "slice", 4), "join", "/"));
+        raw = zx_join("/", py_join(zx("/"), zxv_range(unc, 4, zx_length(unc) - 4)));
       }
     }
     if (zx_length(subdrive)) {
-      if (!zx_equal(zx_method(subdrive, "toLowerCase"),
-                    zx_method(drive, "toLowerCase"))) {
+      if (!zx_equal(py_lower(subdrive), py_lower(drive))) {
         parts = zx_array();
         rooted = 0;
       }
@@ -987,11 +987,11 @@ static Value windows_ctor(Value ctx, Value args) {
       rooted = 1;
       parts = zx_array();
     }
-    Value segments = zx_method(raw, "split", "/");
+    Value segments = py_split(raw, zx("/"));
     for (int j = 0; j < zx_length(segments); j++) {
       Value part = zx_get(segments, j);
       if (zx_length(part) && !zx_equal(part, ".")) {
-        zx_method(parts, "push", part);
+        zxv_append(parts, part);
       }
     }
   }
@@ -1019,8 +1019,9 @@ static void zx_module_init(void) {
   zx_set(type, "cls", error);
   zx_set(error, "kind", "UnsupportedOperation");
   zx_set(error, "__name__", "UnsupportedOperation");
-  zx_set(error, "__base__",
-         zx_get(zxv_import("ziran/python/exceptions.c", "types"), "NotImplementedError"));
+  zx_set(
+      error, "__base__",
+      zx_get(zxv_import("ziran/python/exceptions.c", "types"), "NotImplementedError"));
   zxv_export("UnsupportedOperation", error);
   zxv_export("Path", ctor);
   zxv_export("PosixPath", ctor);

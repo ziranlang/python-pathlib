@@ -1,4 +1,6 @@
 #include "../python/py_common.h"
+#include "../python/py_case.h"
+#include "../python/py_text.h"
 #include <zx.h>
 
 static unsigned codepoint(Value character) {
@@ -100,10 +102,8 @@ static Value match(Value context, Value args) {
   require_pattern(name, pattern);
 #ifdef _WIN32
   if (zx_truth(context)) {
-    name = zxv_method0(name, "toLowerCase");
-    pattern = zxv_method0(pattern, "toLowerCase");
-    name = zxv_method2(name, "replaceAll", zx("/"), zx("\\"));
-    pattern = zxv_method2(pattern, "replaceAll", zx("/"), zx("\\"));
+    name = zxv_replace_all(py_lower(name), zx("/"), zx("\\"));
+    pattern = zxv_replace_all(py_lower(pattern), zx("/"), zx("\\"));
   }
 #else
   (void)context;
@@ -159,7 +159,7 @@ static Value translated_class(Value chars, int start, int end) {
   if (!zx_length(parts)) {
     return zx(negate ? "." : "(?!)");
   }
-  Value body = zxv_method1(parts, "join", zx(""));
+  Value body = py_join(zx(""), parts);
   unsigned first = (unsigned)zx_char_code(body, 0);
   if (!negate && (first == '^' || first == '[')) {
     body = zx_join("\\", body);
@@ -216,7 +216,7 @@ static Value translate(Value context, Value args) {
     }
   }
   append(out, zx(")\\Z"));
-  return zxv_method1(out, "join", zx(""));
+  return py_join(zx(""), out);
 }
 
 static void zx_module_init(void) {
