@@ -293,6 +293,20 @@ static zx_value path_eq(zx_value self, zx_value args) {
                  zx_equal(zx_get(self, "_raw"), raw_other));
 }
 
+static Value text_hash(Value text) {
+  unsigned hash = 2166136261u;
+  for (int i = 0; i < zx_length(text); i++) {
+    hash = (hash ^ (unsigned)zxv_char_code(text, i)) * 16777619u;
+  }
+  return zx((double)hash);
+}
+
+static Value path_hash(Value self, Value args) {
+  (void)args;
+  Value raw = zx_get(self, "_raw");
+  return text_hash(zx_truth(zx_get(self, "_windows")) ? py_lower(raw) : raw);
+}
+
 static zx_value path_as_posix(zx_value self, zx_value args) {
   (void)args;
   return zxv_get(self, zxv_string("_raw"));
@@ -889,6 +903,7 @@ static zx_value make_path_depth(const char *raw, size_t len, int build_parents,
   zxv_set(obj, zxv_string("__str__"), zxv_bind(path_str, obj));
   zxv_set(obj, zxv_string("__repr__"), zxv_bind(path_repr, obj));
   zxv_set(obj, zxv_string("__eq__"), zxv_bind(path_eq, obj));
+  zx_set(obj, "__hash__", zxv_bind(path_hash, obj));
   free(norm);
   return obj;
 }
@@ -944,6 +959,7 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
   zx_set(obj, "__str__", zxv_bind(windows_str, obj));
   zx_set(obj, "__fspath__", zxv_bind(windows_str, obj));
   zx_set(obj, "__eq__", zxv_bind(windows_equal, obj));
+  zx_set(obj, "__hash__", zxv_bind(path_hash, obj));
   zx_set(obj, "joinpath", zxv_bind(windows_join, obj));
   zx_set(obj, "__truediv__", zxv_bind(windows_join, obj));
   if (parents) {
