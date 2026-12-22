@@ -49,10 +49,10 @@ export declare function normcase(...args: any[]): any;
 
 export declare function abspath(...args: any[]): any;
 
-export const ALLOW_MISSING: any;
-export const supports_unicode_filenames: boolean;
-export const devnull: string;
-export const defpath: string;
+export declare const ALLOW_MISSING: any;
+export declare const supports_unicode_filenames: boolean;
+export declare const devnull: string;
+export declare const defpath: string;
 
 export declare function normpath(...args: any[]): any;
 
@@ -68,9 +68,9 @@ export declare function split(...args: any[]): any;
 
 export declare function join(...args: any[]): any;
 
-export const pardir: string;
-export const curdir: string;
-export const pathsep: string;
-export const extsep: string;
-export const altsep: any;
-export const sep: string;
+export declare const pardir: string;
+export declare const curdir: string;
+export declare const pathsep: string;
+export declare const extsep: string;
+export declare const altsep: any;
+export declare const sep: string;
