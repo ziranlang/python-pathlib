@@ -4,8 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Python interfaces for pathlib, os_path, stat, genericpath, fnmatch.",
   "dependencies": {
-    "ziran/python": "4c83901d287366642b9cfff0adc57a4da99789ae",
-    "ziran/python-urllib": "c4ff1d56a0827eca6da5c6e006176d1a9e69d3f5",
+    "ziran/python": "93873d0288ac3d3f81d02f90c9b2f354a7bdd900",
+    "ziran/python-urllib": "6d655d1fe64e748b9172cbee4c155cd5948550a7",
     "ziran/text": "a892758422024a31675632ff6cda9876719bf38a"
   },
   "entries": {
