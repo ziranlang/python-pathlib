@@ -10,22 +10,43 @@ static Value single_arg(Value args, const char *key) {
   return py_require_arg(args, n, 0, kw, key);
 }
 
+/* Resolve a path-like object once. Joining preserves the original kind and
+ * normalization scans byte paths directly so high bytes survive unchanged. */
+static Value lexical_path(Value path) {
+  if (zxv_is_string(path) || py_is_bytes(path)) {
+    return path;
+  }
+  return zx_call(zx_import("ziran/python/os.c", "fspath"), path);
+}
+
+static Value lookup_path(Value path) {
+  return zxv_is_string(path)
+             ? path
+             : zx_call(zx_import("ziran/python/os.c", "fsdecode"), path);
+}
+
 static zx_value op_join(zx_value ctx, zx_value args) {
   (void)ctx;
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   const char *key = "a";
   py_validate_keywords(kw, n, &key, 1);
-  Value result = path_text(py_require_arg(args, n, 0, kw, key));
+  Value first = lexical_path(py_require_arg(args, n, 0, kw, key));
+  int binary = py_is_bytes(first);
+  Value result = lookup_path(first);
   for (size_t i = 1; i < n; i++) {
-    Value part = path_text(zx_get(args, i));
+    Value raw = lexical_path(zx_get(args, i));
+    if (py_is_bytes(raw) != binary) {
+      py_throw("TypeError", "Can't mix strings and bytes in path components");
+    }
+    Value part = lookup_path(raw);
     if (!zx_length(result) || zxv_starts_with(part, zx("/"))) {
       result = part;
     } else {
       result = zx_join(result, zxv_ends_with(result, zx("/")) ? "" : "/", part);
     }
   }
-  return result;
+  return binary ? zx_call(zx_import("ziran/python/os.c", "fsencode"), result) : result;
 }
 
 static zx_value op_split(zx_value ctx, zx_value args) {
@@ -96,10 +117,12 @@ static zx_value op_isabs(zx_value ctx, zx_value args) {
 static zx_value op_normpath(zx_value ctx, zx_value args) {
   (void)ctx;
   size_t len = 0;
-  char *s = py_cstr(path_text(single_arg(args, "path")), &len);
+  Value path = lexical_path(single_arg(args, "path"));
+  int binary = py_is_bytes(path);
+  char *s = binary ? (char *)py_bytes_data(path, &len) : py_cstr(path, &len);
   if (len == 0) {
     free(s);
-    return zxv_string(".");
+    return binary ? py_make_bytes((const uint8_t *)".", 1) : zxv_string(".");
   }
   int abs = s[0] == '/';
   int double_slash =
@@ -155,7 +178,7 @@ static zx_value op_normpath(zx_value ctx, zx_value args) {
     out[pos++] = '.';
   }
   out[pos] = 0;
-  zx_value res = py_str_n(out, pos);
+  zx_value res = binary ? py_make_bytes((uint8_t *)out, pos) : py_str_n(out, pos);
   free(out);
   free(stack);
   free(slen);
@@ -199,7 +222,15 @@ static Value absolute(Value path) {
 
 static Value op_abspath(Value ctx, Value args) {
   (void)ctx;
-  return absolute(path_text(single_arg(args, "path")));
+  Value path = lexical_path(single_arg(args, "path"));
+  if (!py_is_bytes(path)) {
+    return absolute(path);
+  }
+  if (!zx_length(path) || zx_number(zx_get(path, 0)) != '/') {
+    Value cwd = zx_call(zx_import("ziran/python/os.c", "getcwdb"));
+    path = op_join(zx_null(), zx_list(cwd, path));
+  }
+  return op_normpath(zx_null(), zx_list(path));
 }
 
 static Value op_realpath(Value missing, Value args) {
@@ -374,14 +405,6 @@ static Value op_relpath(Value ctx, Value args) {
     zxv_append(parts, zx_get(to, i));
   }
   return zx_length(parts) ? py_join(zx("/"), parts) : zx(".");
-}
-
-/* Keep lexical operations text-only. Filesystem queries also accept bytes
- * and __fspath__ results, decoded with the same surrogateescape rules as os. */
-static Value lookup_path(Value path) {
-  return zxv_is_string(path)
-             ? path
-             : zx_call(zx_import("ziran/python/os.c", "fsdecode"), path);
 }
 
 /* Predicates suppress filesystem lookup failures. Metadata accessors propagate them. */
