@@ -376,6 +376,14 @@ static Value op_relpath(Value ctx, Value args) {
   return zx_length(parts) ? py_join(zx("/"), parts) : zx(".");
 }
 
+/* Keep lexical operations text-only. Filesystem queries also accept bytes
+ * and __fspath__ results, decoded with the same surrogateescape rules as os. */
+static Value lookup_path(Value path) {
+  return zxv_is_string(path)
+             ? path
+             : zx_call(zx_import("ziran/python/os.c", "fsdecode"), path);
+}
+
 /* Predicates suppress filesystem lookup failures. Metadata accessors propagate them. */
 static Value predicate_stat(Value request, Value args) {
   (void)args;
@@ -387,7 +395,7 @@ static Value op_predicate(Value op, Value args) {
   int accepts_fd =
       zx_equal(op, "isdir") || zx_equal(op, "isfile") || zx_equal(op, "exists");
   if (!accepts_fd || !zxv_is_number(path)) {
-    path = path_text(path);
+    path = lookup_path(path);
   }
   /* Neither junctions nor Dev Drives exist in a POSIX namespace. */
   if (zx_equal(op, "isjunction") || zx_equal(op, "isdevdrive")) {
@@ -432,8 +440,8 @@ static Value op_predicate(Value op, Value args) {
 }
 
 static Value checked_stat(Value path) {
-  Value st =
-      zxv_is_number(path) ? fs_query("fstat", path) : fs_query("stat", path_text(path));
+  Value st = zxv_is_number(path) ? fs_query("fstat", path)
+                                 : fs_query("stat", lookup_path(path));
   if (py_absent(st)) {
     if (zxv_is_number(path)) {
       py_throw("OSError", "Bad file descriptor");
