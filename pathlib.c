@@ -100,7 +100,7 @@ static Value make_path_depth(const char *raw, size_t len, int build_parents, int
 
 static Value make_like(Value self, const char *raw, size_t len) {
   if (zx_truth(zx_get(self, "_windows"))) {
-    return windows_ctor(zx_null(), zx_list(py_str_n(raw, len)));
+    return windows_ctor(zx_get(self, "parser"), zx_list(py_str_n(raw, len)));
   }
   return make_path_depth(raw, len, 1, (int)zx_number(zx_get(self, "_kind")));
 }
@@ -668,7 +668,7 @@ static Value path_listing(Value self, Value op, Value args) {
 static Value path_ctor(Value ctx, Value args);
 
 static Value with_segments(Value self, Value args) {
-  return zx_truth(zx_get(self, "_windows")) ? windows_ctor(zx_null(), args)
+  return zx_truth(zx_get(self, "_windows")) ? windows_ctor(zx_get(self, "parser"), args)
                                             : path_ctor(zx_get(self, "_kind"), args);
 }
 
@@ -919,8 +919,168 @@ static Value path_ctor(Value ctx, Value args) {
   return path_join_impl(zx_props("_raw", ".", "_kind", kind), args);
 }
 
+/* Lexical Windows paths need no Windows filesystem. Keep original separators
+ * in split results, even when a drive uses both styles of separator. */
+static int nt_sep(Value path, int at) {
+  return at >= 0 && at < zx_length(path) &&
+         (zx_char_code(path, at) == '/' || zx_char_code(path, at) == '\\');
+}
+
+static Value nt_text(Value arg) {
+  if (!zxv_is_string(arg) && zx_truth(zx_get(arg, "_windows"))) {
+    return zx_method(arg, "__fspath__");
+  }
+  return path_text(arg);
+}
+
+static Value nt_slashes(Value path) {
+  return py_replace(path, zx("/"), zx("\\"));
+}
+
+static Value nt_parts(Value path) {
+  int end = 0, n = (int)zx_length(path);
+  if (nt_sep(path, 0) && nt_sep(path, 1)) {
+    end =
+        n >= 8 && zx_equal(py_upper(nt_slashes(zxv_units(path, 0, 8))), "\\\\?\\UNC\\")
+            ? 8
+            : 2;
+    for (int component = 0; component < 2; ++component) {
+      if (component && end < n) {
+        ++end;
+      }
+      while (end < n && !nt_sep(path, end)) {
+        ++end;
+      }
+    }
+  } else if (!nt_sep(path, 0) && n >= 2 && zx_char_code(path, 1) == ':') {
+    end = 2;
+  }
+  int rooted = nt_sep(path, end);
+  return zx_list(zxv_units(path, 0, end), zxv_units(path, end, rooted),
+                 zxv_units_after(path, end + rooted));
+}
+
+static Value nt_join(Value ctx, Value args) {
+  (void)ctx;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  const char *key = "path";
+  py_validate_keywords(kw, n, &key, 1);
+  Value split = nt_parts(nt_text(py_require_arg(args, n, 0, kw, key)));
+  Value drive = zx_get(split, 0), root = zx_get(split, 1), tail = zx_get(split, 2);
+  for (size_t i = 1; i < n; ++i) {
+    Value part = nt_parts(nt_text(zx_get(args, i))), next = zx_get(part, 0);
+    if (zx_length(zx_get(part, 1)) ||
+        (zx_length(next) && !zx_equal(py_lower(next), py_lower(drive)))) {
+      root = zx_get(part, 1);
+      tail = zx("");
+    }
+    if (zx_length(next)) {
+      drive = next;
+    }
+    tail = zx_join(
+        tail, zx_length(tail) && !nt_sep(tail, (int)zx_length(tail) - 1) ? "\\" : "",
+        zx_get(part, 2));
+  }
+  int last = (int)zx_length(drive) - 1;
+  if (last >= 0 && !nt_sep(drive, last) && zx_char_code(drive, last) != ':' &&
+      !zx_length(root) && zx_length(tail)) {
+    root = zx("\\");
+  }
+  return zx_join(drive, root, tail);
+}
+
+static Value nt_normalize(Value path) {
+  Value parsed = nt_parts(nt_slashes(path)), root = zx_get(parsed, 1);
+  Value segments = py_split(zx_get(parsed, 2), zx("\\")), stack = zx_array();
+  for (int i = 0; i < zx_length(segments); ++i) {
+    Value item = zx_get(segments, i);
+    if (!zx_length(item) || zx_equal(item, ".")) {
+      continue;
+    }
+    if (zx_equal(item, "..")) {
+      int depth = (int)zx_length(stack);
+      if (depth && !zx_equal(zx_get(stack, depth - 1), "..")) {
+        py_list_pop(stack);
+        continue;
+      }
+      if (!depth && zx_length(root)) {
+        continue;
+      }
+    }
+    zxv_append(stack, item);
+  }
+  Value out = zx_join(zx_get(parsed, 0), root, py_join(zx("\\"), stack));
+  return zx_length(out) ? out : zx(".");
+}
+
+static Value nt_unary(Value op, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  const char *key = zx_equal(op, "isabs") || zx_equal(op, "normcase") ? "s"
+                    : zx_equal(op, "normpath")                        ? "path"
+                                                                      : "p";
+  py_validate_keywords(kw, n, &key, 1);
+  if (n > 1) {
+    py_throw("TypeError", "expected one path");
+  }
+  Value path = nt_text(py_require_arg(args, n, 0, kw, key));
+  if (zx_equal(op, "splitext")) {
+    Value forward = py_replace(path, zx("\\"), zx("/"));
+    Value pair = zx_call(POSIX(splitext), forward);
+    return py_tuple_from_array(
+        zx_list(zxv_units(path, 0, zx_length(zx_get(pair, 0))), zx_get(pair, 1)));
+  }
+  if (zx_equal(op, "normpath")) {
+    return nt_normalize(path);
+  }
+  if (zx_equal(op, "normcase")) {
+    return py_lower(nt_slashes(path));
+  }
+  if (zx_equal(op, "isabs")) {
+    return zx_bool((nt_sep(path, 0) && nt_sep(path, 1)) ||
+                   (nt_sep(path, 2) && zx_char_code(path, 1) == ':'));
+  }
+  Value parsed = nt_parts(path), drive = zx_get(parsed, 0), root = zx_get(parsed, 1),
+        tail = zx_get(parsed, 2);
+  if (zx_equal(op, "splitroot")) {
+    return py_tuple_from_array(parsed);
+  }
+  if (zx_equal(op, "splitdrive")) {
+    return py_tuple_from_array(zx_list(drive, zx_join(root, tail)));
+  }
+  int pos = (int)zx_length(tail);
+  while (pos && !nt_sep(tail, pos - 1)) {
+    --pos;
+  }
+  Value base = zxv_units_after(tail, pos);
+  while (pos && nt_sep(tail, pos - 1)) {
+    --pos;
+  }
+  Value dir = zx_join(drive, root, zxv_units(tail, 0, pos));
+  if (zx_equal(op, "basename")) {
+    return base;
+  }
+  if (zx_equal(op, "dirname")) {
+    return dir;
+  }
+  return py_tuple_from_array(zx_list(dir, base));
+}
+
+static Value nt_parser(void) {
+  Value parser = zx_props("sep", "\\", "altsep", "/", "curdir", ".", "pardir", "..",
+                          "join", zxv_bind(nt_join, zx_null()));
+  const char *ops[] = {"splitroot", "splitdrive", "split",    "basename", "dirname",
+                       "isabs",     "normpath",   "normcase", "splitext"};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++) {
+    zx_set(parser, ops[i], zxv_bind(nt_unary, zx(ops[i])));
+  }
+  return parser;
+}
+
 static Value windows_join(Value self, Value args) {
-  return windows_ctor(zx_null(), py_list_concat(zx_list(zx_get(self, "_raw")), args));
+  return windows_ctor(zx_get(self, "parser"),
+                      py_list_concat(zx_list(zx_get(self, "_raw")), args));
 }
 
 static Value windows_str(Value self, Value args) {
@@ -935,7 +1095,8 @@ static Value windows_equal(Value self, Value args) {
       zx_equal(py_lower(zx_get(self, "_raw")), py_lower(zx_get(other, "_raw"))));
 }
 
-static Value windows_path(Value drive, int rooted, Value parts, int parents) {
+static Value windows_path(Value parser, Value drive, int rooted, Value parts,
+                          int parents) {
   Value tail = py_join(zx("/"), parts), root = zx(rooted ? "\\" : "");
   Value slash_drive = py_join(zx("/"), py_split(drive, zx("\\")));
   Value raw = zx_join(slash_drive, rooted ? "/" : "", tail);
@@ -950,6 +1111,8 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
   Value sequence =
       zx_length(anchor) ? py_list_concat(zx_list(anchor), parts) : py_list_copy(parts);
   zx_set(obj, "_windows", zx_bool(1));
+  zx_set(obj, "ntpath", parser);
+  zx_set(obj, "parser", parser);
   zx_set(obj, "_abs", zx_bool(rooted && zx_length(drive)));
   zx_set(obj, "drive", drive);
   zx_set(obj, "anchor", anchor);
@@ -965,7 +1128,8 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
   if (parents) {
     Value ancestry = zx_array();
     for (int i = (int)zx_length(parts) - 1; i >= 0; i--) {
-      zxv_append(ancestry, windows_path(drive, rooted, zxv_range(parts, 0, i), 0));
+      zxv_append(ancestry,
+                 windows_path(parser, drive, rooted, zxv_range(parts, 0, i), 0));
     }
     set_parents(obj, ancestry);
   }
@@ -973,52 +1137,60 @@ static Value windows_path(Value drive, int rooted, Value parts, int parents) {
 }
 
 static Value windows_ctor(Value ctx, Value args) {
-  (void)ctx;
-  Value parts = zx_array(), drive = zx("");
-  int rooted = 0;
-  for (int i = 0; i < zx_length(args); i++) {
-    Value raw = py_join(zx("/"), py_split(path_text(zx_get(args, i)), zx("\\")));
-    Value subdrive = zx("");
-    int c = (int)zx_char_code(raw, 0);
-    if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) &&
-        zx_char_code(raw, 1) == ':') {
-      subdrive = zxv_units(raw, 0, 2);
-      raw = zxv_units_after(raw, 2);
-    } else if (zxv_starts_with(raw, zx("//"))) {
-      Value unc = py_split(raw, zx("/"));
-      if (zx_length(unc) >= 4 && zx_length(zx_get(unc, 2)) &&
-          zx_length(zx_get(unc, 3))) {
-        subdrive = zx_join("\\\\", zx_get(unc, 2), "\\", zx_get(unc, 3));
-        raw = zx_join("/", py_join(zx("/"), zxv_range(unc, 4, zx_length(unc) - 4)));
-      }
-    }
-    if (zx_length(subdrive)) {
-      if (!zx_equal(py_lower(subdrive), py_lower(drive))) {
-        parts = zx_array();
-        rooted = 0;
-      }
-      drive = subdrive;
-    }
-    if (zx_char_code(raw, 0) == '/') {
-      rooted = 1;
-      parts = zx_array();
-    }
-    Value segments = py_split(raw, zx("/"));
-    for (int j = 0; j < zx_length(segments); j++) {
-      Value part = zx_get(segments, j);
-      if (zx_length(part) && !zx_equal(part, ".")) {
-        zxv_append(parts, part);
-      }
+  Value raw = zx_length(args) ? nt_join(zx_null(), args) : zx("");
+  Value split = nt_parts(nt_slashes(raw)), drive = zx_get(split, 0);
+  int rooted = zx_length(zx_get(split, 1)) != 0;
+  /* A complete bare UNC share is the root of that share. Device names
+   * do not implicitly add a trailing separator. */
+  if (!rooted && nt_sep(drive, 0) && !nt_sep(drive, (int)zx_length(drive) - 1)) {
+    Value components = py_split(drive, zx("\\")), server = zx_get(components, 2);
+    rooted = zx_length(components) == 6 ||
+             (zx_length(components) == 4 && zx_length(server) &&
+              !zx_equal(server, "?") && !zx_equal(server, "."));
+  }
+  Value segments = py_split(zx_get(split, 2), zx("\\")), parts = zx_array();
+  for (int j = 0; j < zx_length(segments); j++) {
+    Value part = zx_get(segments, j);
+    if (zx_length(part) && !zx_equal(part, ".")) {
+      zxv_append(parts, part);
     }
   }
-  return windows_path(drive, rooted, parts, 1);
+  return windows_path(ctx, drive, rooted, parts, 1);
+}
+
+static Value unsupported_note(Value error, Value args) {
+  Value note = zx_get(args, 0);
+  if (zx_length(args) != 1 || !zxv_is_string(note)) {
+    py_throw("TypeError", "add_note() requires one string argument");
+  }
+  Value notes = zx_get(error, "__notes__");
+  if (py_absent(notes)) {
+    notes = zx_array();
+    zx_set(error, "__notes__", notes);
+  }
+  zxv_append(notes, note);
+  return zx_null();
+}
+
+static Value unsupported_traceback(Value error, Value args) {
+  Value tb = zx_get(args, 0);
+  if (zx_length(args) != 1 ||
+      (!py_absent(tb) && !zx_equal(zx_get(tb, "kind"), "traceback"))) {
+    py_throw("TypeError", "__traceback__ must be a traceback or None");
+  }
+  zx_set(error, "__traceback__", tb);
+  return error;
 }
 
 static Value unsupported(Value type, Value args) {
   Value values = py_tuple_from_array(py_to_array(args));
-  return zx_props("kind", "UnsupportedOperation", "args", values, "message",
-                  zx_length(values) ? zx_get(values, 0) : zx(""), "$type",
-                  zx_get(type, "cls"));
+  Value error = zx_props("kind", "UnsupportedOperation", "args", values, "message",
+                         zx_length(values) ? zx_get(values, 0) : zx(""), "$type",
+                         zx_get(type, "cls"));
+  zx_set(error, "__traceback__", zx_null());
+  zx_set(error, "add_note", zxv_bind(unsupported_note, error));
+  zx_set(error, "with_traceback", zxv_bind(unsupported_traceback, error));
+  return error;
 }
 
 static Value windows_concrete(Value error, Value args) {
@@ -1043,6 +1215,9 @@ static void zx_module_init(void) {
   zxv_export("PosixPath", ctor);
   zxv_export("PurePath", pure);
   zxv_export("PurePosixPath", pure);
-  zxv_export("PureWindowsPath", zxv_bind(windows_ctor, zx_null()));
+  Value parser = nt_parser(), win = zxv_bind(windows_ctor, parser);
+  zx_set(win, "parser", parser);
+  zx_set(win, "ntpath", parser);
+  zxv_export("PureWindowsPath", win);
   zxv_export("WindowsPath", zxv_bind(windows_concrete, error));
 }
