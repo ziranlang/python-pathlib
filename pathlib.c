@@ -94,6 +94,7 @@ static size_t split_ext_pos(const char *name, size_t len) {
   return len;
 }
 
+static Value posix_parser;
 static Value windows_ctor(Value ctx, Value args);
 static Value with_segments(Value self, Value args);
 static Value make_path_depth(const char *raw, size_t len, int build_parents, int kind);
@@ -479,18 +480,21 @@ static Value path_filesystem(Value context, Value args) {
   return path_from(target, 0);
 }
 
+static const char *const filesystem_methods[] = {
+    "absolute",   "chmod",       "exists",          "expanduser",     "glob",
+    "group",      "hardlink_to", "is_block_device", "is_char_device", "is_dir",
+    "is_fifo",    "is_file",     "is_junction",     "is_mount",       "is_socket",
+    "is_symlink", "iterdir",     "lchmod",          "lstat",          "mkdir",
+    "open",       "owner",       "read_bytes",      "read_text",      "readlink",
+    "rename",     "replace",     "resolve",         "rglob",          "rmdir",
+    "samefile",   "stat",        "symlink_to",      "touch",          "unlink",
+    "walk",       "write_bytes", "write_text"};
+
 static void install_filesystem(Value obj) {
-  static const char *const methods[] = {
-      "absolute",   "chmod",       "exists",          "expanduser",     "glob",
-      "group",      "hardlink_to", "is_block_device", "is_char_device", "is_dir",
-      "is_fifo",    "is_file",     "is_junction",     "is_mount",       "is_socket",
-      "is_symlink", "iterdir",     "lchmod",          "lstat",          "mkdir",
-      "open",       "owner",       "read_bytes",      "read_text",      "readlink",
-      "rename",     "replace",     "resolve",         "rglob",          "rmdir",
-      "samefile",   "stat",        "symlink_to",      "touch",          "unlink",
-      "walk",       "write_bytes", "write_text"};
-  for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
-    zx_set(obj, methods[i], zxv_bind(path_filesystem, zx_list(obj, methods[i])));
+  for (size_t i = 0; i < sizeof(filesystem_methods) / sizeof(filesystem_methods[0]);
+       i++) {
+    const char *name = filesystem_methods[i];
+    zx_set(obj, name, zxv_bind(path_filesystem, zx_list(obj, name)));
   }
 }
 
@@ -881,7 +885,7 @@ static zx_value make_path_depth(const char *raw, size_t len, int build_parents,
   }
 
   zx_set(obj, "_kind", kind);
-  zx_set(obj, "parser", path_parser());
+  zx_set(obj, "parser", posix_parser);
   zx_set(obj, "as_uri", zxv_bind(path_uri, obj));
   zx_set(obj, "__fspath__", zxv_bind(path_str, obj));
   zx_set(obj, "is_reserved", zxv_bind(path_reserved, obj));
@@ -1198,8 +1202,60 @@ static Value windows_concrete(Value error, Value args) {
   zxv_throw(zx_call(error, "cannot instantiate 'WindowsPath' on your system"));
 }
 
+/* Unbound methods accept an explicit path. Use its own path flavour and
+ * keep keyword arguments on the forwarded call. */
+static Value unbound_method(Value name, Value args) {
+  Value self = zx_get(args, 0);
+  if (py_absent(self) || !zx_equal(zxv_typeof(zxv_get(self, name)), "function")) {
+    py_throw_val("TypeError", zx_join("expected a path for ", name));
+  }
+  return zxv_call(zxv_get(self, name), zxv_range(args, 1, zx_length(args) - 1));
+}
+
+static Value descriptor_get(Value descriptor, Value args) {
+  Value self = zx_get(args, 0);
+  return py_absent(self) ? descriptor : zxv_get(self, zx_get(descriptor, "field"));
+}
+
+static void install_path_class(Value cls, Value parser, int concrete) {
+  static const char *const fields[] = {"anchor", "drive", "name", "parent", "parents",
+                                       "parts",  "root",  "stem", "suffix", "suffixes"};
+  static const char *const lexical[] = {
+      "as_posix",      "as_uri",    "full_match", "is_absolute", "is_relative_to",
+      "is_reserved",   "joinpath",  "match",      "relative_to", "with_name",
+      "with_segments", "with_stem", "with_suffix"};
+  zx_set(cls, "parser", parser);
+  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    Value descriptor = zx_props("field", fields[i]);
+    zx_set(descriptor, "__get__", zxv_bind(descriptor_get, descriptor));
+    zxv_define_property(cls, zx(fields[i]),
+                        zx_props("value", descriptor, "configurable", zx_bool(1)));
+  }
+  for (size_t i = 0; i < sizeof(lexical) / sizeof(lexical[0]); i++) {
+    zx_set(cls, lexical[i], zxv_bind(unbound_method, zx(lexical[i])));
+  }
+  if (concrete) {
+    for (size_t i = 0; i < sizeof(filesystem_methods) / sizeof(filesystem_methods[0]);
+         i++) {
+      const char *name = filesystem_methods[i];
+      zx_set(cls, name, zxv_bind(unbound_method, zx(name)));
+    }
+  }
+}
+
+static Value windows_from_uri(Value error, Value args) {
+  Value uri = zx_get(args, 0);
+  if (!zxv_starts_with(uri, zx("file:"))) {
+    py_throw_val("ValueError", zx_join("URI does not start with 'file:': '", uri, "'"));
+  }
+  return windows_concrete(error, args);
+}
+
 static void zx_module_init(void) {
+  posix_parser = path_parser();
   Value ctor = zxv_bind(path_ctor, zx(0)), pure = zxv_bind(path_ctor, zx(1));
+  install_path_class(ctor, posix_parser, 1);
+  install_path_class(pure, posix_parser, 0);
   zx_set(ctor, "cwd", zxv_bind(path_location, zx("cwd")));
   zx_set(ctor, "home", zxv_bind(path_location, zx("home")));
   zx_set(ctor, "from_uri", zxv_bind(path_from_uri, zx_null()));
@@ -1216,8 +1272,14 @@ static void zx_module_init(void) {
   zxv_export("PurePath", pure);
   zxv_export("PurePosixPath", pure);
   Value parser = nt_parser(), win = zxv_bind(windows_ctor, parser);
-  zx_set(win, "parser", parser);
+  install_path_class(win, parser, 0);
   zx_set(win, "ntpath", parser);
   zxv_export("PureWindowsPath", win);
-  zxv_export("WindowsPath", zxv_bind(windows_concrete, error));
+  Value concrete = zxv_bind(windows_concrete, error);
+  install_path_class(concrete, parser, 1);
+  zx_set(concrete, "ntpath", parser);
+  zx_set(concrete, "cwd", zxv_bind(windows_concrete, error));
+  zx_set(concrete, "home", zxv_bind(windows_concrete, error));
+  zx_set(concrete, "from_uri", zxv_bind(windows_from_uri, error));
+  zxv_export("WindowsPath", concrete);
 }
