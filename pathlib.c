@@ -1,4 +1,5 @@
 #include "path_protocol.h"
+#include "../python/py_warnings.h"
 
 /* Lexical paths keep .. components intact. Only filesystem operations resolve them. */
 
@@ -724,6 +725,9 @@ static Value path_location(Value what, Value args) {
 
 static Value path_reserved(Value self, Value args) {
   (void)args;
+  py_deprecated("pathlib.PurePath.is_reserved() is deprecated and scheduled for "
+                "removal in Python 3.15. Use os.path.isreserved() to detect reserved "
+                "paths on Windows.");
   /* POSIX has no reserved device names. Windows compares the stem, ignoring
    * case, trailing spaces and the alternate data stream suffix. */
   if (!zx_truth(zx_get(self, "_windows"))) {
