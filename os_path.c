@@ -194,7 +194,8 @@ static Value fs_query(const char *op, Value key) {
 
 static Value op_identity(Value ctx, Value args) {
   (void)ctx;
-  return path_text(single_arg(args, "s"));
+  /* POSIX normcase is os.fspath(s), including byte paths. */
+  return lexical_path(single_arg(args, "s"));
 }
 
 static Value op_splitdrive(Value ctx, Value args) {
