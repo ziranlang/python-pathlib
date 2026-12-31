@@ -173,13 +173,60 @@ static void empty_name(Value self) {
   py_throw_val("ValueError", zx_join(path_repr(self, zx_null()), " has an empty name"));
 }
 
+/* with_name tests truth before checking separators. Preserve the offending
+ * empty value in the diagnostic, including empty byte strings and containers. */
+static Value empty_name_repr(Value value) {
+  if (py_absent(value)) {
+    return zx("None");
+  }
+  if (zx_equal(zxv_typeof(value), "boolean")) {
+    return zx("False");
+  }
+  if (zx_equal(py_type_name(value), "bytearray")) {
+    return zx("bytearray(b'')");
+  }
+  if (zxv_is_array(value)) {
+    return zx_truth(zx_get(value, "$tuple")) ? zx("()") : zx("[]");
+  }
+  if (py_is_map(value)) {
+    return zx("{}");
+  }
+  if (py_is_real(value)) {
+    return py_number_repr(value);
+  }
+  if (!py_absent(zx_get(value, "__repr__"))) {
+    return zx_method(value, "__repr__");
+  }
+  return py_literal_repr(value);
+}
+
 static zx_value path_with_name(zx_value self, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   zx_value name_val = py_require_arg(args, n, 0, kw, "name");
   int windows = zx_truth(zx_get(self, "_windows"));
   if (!zxv_is_string(name_val)) {
-    py_throw("TypeError", "expected a string");
+    if (!py_truth(name_val)) {
+      py_throw_val("ValueError", zx_join("Invalid name ", empty_name_repr(name_val)));
+    }
+    Value type = py_type_name(name_val);
+    if (py_is_bytes(name_val) || zx_equal(type, "bytearray")) {
+      py_throw("TypeError", "a bytes-like object is required, not 'str'");
+    }
+    if (zxv_is_array(name_val) || py_is_map(name_val)) {
+      if (!zx_length(zx_get(self, "name"))) {
+        empty_name(self);
+      }
+      int anchored = zx_length(zx_get(self, "anchor")) != 0;
+      int index = (int)zx_length(zx_get(self, "parts")) - anchored - 1;
+      if (!anchored && !index) {
+        py_throw_val("TypeError",
+                     zx_join("expected str, bytes or os.PathLike object, not ", type));
+      }
+      py_throw_val("TypeError", zx_join("sequence item ", zxv_to_string(zx(index)),
+                                        ": expected str instance, ", type, " found"));
+    }
+    py_throw_val("TypeError", zx_join("argument of type '", type, "' is not iterable"));
   }
   int invalid = !zx_length(name_val) || zx_equal(name_val, ".");
   for (int i = 0; !invalid && i < zx_length(name_val); i++) {
@@ -212,9 +259,24 @@ static zx_value path_with_stem(zx_value self, zx_value args) {
   size_t n = py_split_args(args, &kw);
   zx_value stem_val = py_require_arg(args, n, 0, kw, "stem");
   zx_value suf = zxv_get(self, zxv_string("suffix"));
-  if (zx_length(suf) && !zx_truth(stem_val)) {
+  if (!zx_length(suf)) {
+    return path_with_name(self, zx_list(stem_val));
+  }
+  if (!py_truth(stem_val)) {
     py_throw_val("ValueError",
                  zx_join(path_repr(self, zx_null()), " has a non-empty suffix"));
+  }
+  if (!zxv_is_string(stem_val)) {
+    Value type = py_type_name(stem_val);
+    if (py_is_bytes(stem_val) || zx_equal(type, "bytearray")) {
+      py_throw_val("TypeError", zx_join("can't concat str to ", type));
+    }
+    if (zxv_is_array(stem_val)) {
+      py_throw_val("TypeError",
+                   zx_join("can only concatenate ", type, " (not \"str\") to ", type));
+    }
+    py_throw_val("TypeError",
+                 zx_join("unsupported operand type(s) for +: '", type, "' and 'str'"));
   }
   return path_with_name(self, zxv_list(zxv_concat(stem_val, suf)));
 }
@@ -226,6 +288,18 @@ static zx_value path_with_suffix(zx_value self, zx_value args) {
   Value stem = zx_get(self, "stem");
   if (!zx_length(stem)) {
     empty_name(self);
+  }
+  if (!zxv_is_string(suf_val)) {
+    if (!py_truth(suf_val)) {
+      py_throw_val("TypeError", zx_join("can only concatenate str (not \"",
+                                        py_type_name(suf_val), "\") to str"));
+    }
+    if (py_is_bytes(suf_val) || zx_equal(py_type_name(suf_val), "bytearray")) {
+      py_throw("TypeError",
+               "startswith first arg must be bytes or a tuple of bytes, not str");
+    }
+    py_throw_val("AttributeError", zx_join("'", py_type_name(suf_val),
+                                           "' object has no attribute 'startswith'"));
   }
   if (zx_length(suf_val) &&
       (zx_char_code(suf_val, 0) != '.' || zx_length(suf_val) == 1)) {
