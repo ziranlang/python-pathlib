@@ -158,37 +158,53 @@ static zx_value path_truediv(zx_value self, zx_value args) {
   return path_join_impl(self, args);
 }
 
+static Value windows_path(Value parser, Value drive, int rooted, Value parts,
+                          int parents);
+
+static Value path_repr(Value self, Value args) {
+  (void)args;
+  const char *kind = zx_truth(zx_get(self, "_windows")) ? "PureWindowsPath"
+                     : zx_truth(zx_get(self, "_kind"))  ? "PurePosixPath"
+                                                        : "PosixPath";
+  return zx_join(kind, "(", py_literal_repr(zx_get(self, "_raw")), ")");
+}
+
+static void empty_name(Value self) {
+  py_throw_val("ValueError", zx_join(path_repr(self, zx_null()), " has an empty name"));
+}
+
 static zx_value path_with_name(zx_value self, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   zx_value name_val = py_require_arg(args, n, 0, kw, "name");
-  size_t nlen = 0;
-  char *new_name = py_cstr(name_val, &nlen);
-  if (nlen == 0 || strchr(new_name, '/') != NULL || strcmp(new_name, ".") == 0 ||
-      (zx_truth(zx_get(self, "_windows")) && strchr(new_name, '\\') != NULL)) {
-    free(new_name);
-    py_throw("ValueError", "Invalid name");
+  int windows = zx_truth(zx_get(self, "_windows"));
+  if (!zxv_is_string(name_val)) {
+    py_throw("TypeError", "expected a string");
   }
-  size_t raw_len = 0;
-  char *raw = py_cstr(zxv_get(self, zxv_string("_raw")), &raw_len);
-  size_t cur_name_len = 0;
-  char *name = py_cstr(zx_get(self, "name"), &cur_name_len);
-  free(name);
-  if (cur_name_len == 0) {
-    free(new_name);
-    free(raw);
-    py_throw("ValueError", "Path has an empty name");
+  int invalid = !zx_length(name_val) || zx_equal(name_val, ".");
+  for (int i = 0; !invalid && i < zx_length(name_val); i++) {
+    int c = (int)zx_char_code(name_val, i);
+    invalid = c == '/' || (windows && c == '\\');
   }
-  size_t prefix = raw_len - cur_name_len;
-  char *buf = (char *)malloc(prefix + nlen + 1);
-  memcpy(buf, raw, prefix);
-  memcpy(buf + prefix, new_name, nlen);
-  buf[prefix + nlen] = 0;
-  zx_value out = make_like(self, buf, prefix + nlen);
-  free(buf);
-  free(new_name);
-  free(raw);
-  return out;
+  if (invalid) {
+    py_throw_val("ValueError", zx_join("Invalid name ", py_literal_repr(name_val)));
+  }
+  Value name = zx_get(self, "name");
+  if (!zx_length(name)) {
+    empty_name(self);
+  }
+  if (windows) {
+    /* Replacing a component must not reinterpret a colon as a new drive. */
+    Value parts = zx_get(self, "parts");
+    int start = zx_length(zx_get(self, "anchor")) ? 1 : 0;
+    Value tail = zxv_range(parts, start, zx_length(parts) - start - 1);
+    zxv_append(tail, name_val);
+    return windows_path(zx_get(self, "parser"), zx_get(self, "drive"),
+                        zx_truth(zx_get(self, "root")), tail, 1);
+  }
+  Value raw = zx_get(self, "_raw");
+  Value prefix = zxv_units(raw, 0, zx_length(raw) - zx_length(name));
+  return with_segments(self, zx_list(zx_join(prefix, name_val)));
 }
 
 static zx_value path_with_stem(zx_value self, zx_value args) {
@@ -196,6 +212,10 @@ static zx_value path_with_stem(zx_value self, zx_value args) {
   size_t n = py_split_args(args, &kw);
   zx_value stem_val = py_require_arg(args, n, 0, kw, "stem");
   zx_value suf = zxv_get(self, zxv_string("suffix"));
+  if (zx_length(suf) && !zx_truth(stem_val)) {
+    py_throw_val("ValueError",
+                 zx_join(path_repr(self, zx_null()), " has a non-empty suffix"));
+  }
   return path_with_name(self, zxv_list(zxv_concat(stem_val, suf)));
 }
 
@@ -203,16 +223,13 @@ static zx_value path_with_suffix(zx_value self, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   zx_value suf_val = py_require_arg(args, n, 0, kw, "suffix");
-  size_t slen = 0;
-  char *suf = py_cstr(suf_val, &slen);
-  if (slen > 0 && (suf[0] != '.' || slen == 1)) {
-    free(suf);
-    py_throw("ValueError", "Invalid suffix");
+  Value stem = zx_get(self, "stem");
+  if (!zx_length(stem)) {
+    empty_name(self);
   }
-  free(suf);
-  zx_value stem = zxv_get(self, zxv_string("stem"));
-  if (zxv_length(stem) == 0) {
-    py_throw("ValueError", "Path has an empty name");
+  if (zx_length(suf_val) &&
+      (zx_char_code(suf_val, 0) != '.' || zx_length(suf_val) == 1)) {
+    py_throw_val("ValueError", zx_join("Invalid suffix ", py_literal_repr(suf_val)));
   }
   return path_with_name(self, zxv_list(zxv_concat(stem, suf_val)));
 }
@@ -259,8 +276,9 @@ static Value relative_path(Value self, Value args, int test) {
     }
     zxv_append(pieces, zx(".."));
   }
-  return with_segments(
-      self, py_list_concat(pieces, zxv_range(src, common, zx_length(src) - common)));
+  Value tail = py_list_concat(pieces, zxv_range(src, common, zx_length(src) - common));
+  return windows ? windows_path(zx_get(self, "parser"), zx(""), 0, tail, 1)
+                 : with_segments(self, tail);
 }
 
 static Value path_relative_to(Value self, Value args) {
@@ -274,12 +292,6 @@ static Value path_is_relative_to(Value self, Value args) {
 static zx_value path_str(zx_value self, zx_value args) {
   (void)args;
   return zxv_get(self, zxv_string("_raw"));
-}
-
-static zx_value path_repr(zx_value self, zx_value args) {
-  (void)args;
-  return zxv_concat(zxv_string("PosixPath('"),
-                    zxv_concat(zxv_get(self, zxv_string("_raw")), zxv_string("')")));
 }
 
 static zx_value path_eq(zx_value self, zx_value args) {
@@ -1108,6 +1120,10 @@ static Value windows_path(Value parser, Value drive, int rooted, Value parts,
   Value tail = py_join(zx("/"), parts), root = zx(rooted ? "\\" : "");
   Value slash_drive = py_join(zx("/"), py_split(drive, zx("\\")));
   Value raw = zx_join(slash_drive, rooted ? "/" : "", tail);
+  if (!rooted && !zx_length(drive) && zx_length(tail) >= 2 &&
+      zx_char_code(tail, 1) == ':') {
+    raw = zx_join("./", tail);
+  }
   if (!zx_length(raw)) {
     raw = zx(".");
   }

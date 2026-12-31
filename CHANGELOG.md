@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows path replacements and relative paths keep drive-like filenames intact. Path errors now quote the offending name or suffix.
 - `os.path.normcase` preserves byte paths, including results from `__fspath__`.
 - Bound and unbound `is_reserved()` calls now issue the Python 3.13 deprecation warning.
 - Filesystem predicates and metadata queries accept byte paths and path-like objects that return bytes.
